@@ -3,8 +3,13 @@
 /* PhotoRanger — 100 % local. Aucun appel réseau dans ce fichier. */
 
 const DB_NAME = 'photo-ranger';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 const THUMB_MAX = 400;
+const QUICK_TAGS = ['famille', 'amis', 'voyage', 'plage', 'nourriture', 'maison', 'travail', 'animaux', 'fete'];
+const NIGHT_BRIGHT = 0.25;
+const DUP_HAMMING = 5;
+const BLUR_THRESHOLD = 40;
+const EVENT_GAP = 36 * 3600 * 1000;
 
 const MONTHS_FR = ['janvier', 'fevrier', 'mars', 'avril', 'mai', 'juin', 'juillet', 'aout', 'septembre', 'octobre', 'novembre', 'decembre'];
 const SEASONS = { printemps: [2, 3, 4], ete: [5, 6, 7], automne: [8, 9, 10], hiver: [11, 0, 1] };
@@ -24,7 +29,10 @@ const STOP_WORDS = new Set(['les', 'des', 'une', 'avec', 'sur', 'dans', 'pour', 
 
 let db = null;
 let allPhotos = [];
-let currentQueryFilters = null;
+let folder = 'tout';
+let selecting = false;
+let selected = new Set();
+let events = [];
 
 /* ---------- utilitaires ---------- */
 
@@ -41,6 +49,17 @@ function formatDate(ms) {
   return new Date(ms).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' });
 }
 
+function shortDate(ms) {
+  const d = new Date(ms);
+  const opts = { day: 'numeric', month: 'short' };
+  if (d.getFullYear() !== new Date().getFullYear()) opts.year = 'numeric';
+  return d.toLocaleDateString('fr-FR', opts);
+}
+
+function esc(s) {
+  return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
 /* ---------- IndexedDB ---------- */
 
 function openDb() {
@@ -52,6 +71,9 @@ function openDb() {
         const store = d.createObjectStore('photos', { keyPath: 'id' });
         store.createIndex('dateTaken', 'dateTaken');
         store.createIndex('addedAt', 'addedAt');
+      }
+      if (!d.objectStoreNames.contains('habits')) {
+        d.createObjectStore('habits', { keyPath: 'key' });
       }
     };
     req.onsuccess = () => resolve(req.result);
@@ -81,6 +103,80 @@ function idbDelete(storeName, key) {
     req.onsuccess = () => resolve();
     req.onerror = () => reject(req.error);
   });
+}
+
+/* ---------- apprentissage des habitudes ---------- */
+
+async function habitInc(key) {
+  try {
+    const all = await idbAll('habits');
+    const habit = all.find((h) => h.key === key) || { key, count: 0 };
+    habit.count++;
+    habit.last = Date.now();
+    await idbPut('habits', habit);
+  } catch (e) { /* l'apprentissage ne doit jamais bloquer l'app */ }
+}
+
+async function habitTopTags(n) {
+  try {
+    const all = await idbAll('habits');
+    return all
+      .filter((h) => h.key.startsWith('tag:') && h.count >= 2)
+      .sort((a, b) => b.count - a.count)
+      .slice(0, n)
+      .map((h) => h.key.slice(4));
+  } catch (e) {
+    return [];
+  }
+}
+
+async function habitSummary() {
+  try {
+    const all = await idbAll('habits');
+    const tags = all.filter((h) => h.key.startsWith('tag:'));
+    const keep = (all.find((h) => h.key === 'action:keep') || {}).count || 0;
+    const del = (all.find((h) => h.key === 'action:delete') || {}).count || 0;
+    const total = keep + del;
+    let line = '';
+    if (tags.length) {
+      const top = tags.sort((a, b) => b.count - a.count).slice(0, 3).map((h) => h.key.slice(4)).join(', ');
+      line += `🧠 J'ai retenu vos ${tags.length} mot(s)-clé les plus utilisés (${top}) : ils remontent en priorité dans le tri. `;
+    }
+    if (total >= 5) {
+      const pct = Math.round((keep / total) * 100);
+      line += `Et je note : vous gardez ${pct} % des photos que vous triez.`;
+    }
+    return line;
+  } catch (e) {
+    return '';
+  }
+}
+
+async function recordTagUse(tag) {
+  await habitInc('tag:' + tag);
+}
+
+/* ---------- aide et rappels ---------- */
+
+function showHelp() {
+  document.getElementById('help-pop').hidden = false;
+}
+
+function hideHelp() {
+  document.getElementById('help-pop').hidden = true;
+}
+
+function showToast(text) {
+  document.getElementById('toast-text').textContent = text;
+  document.getElementById('toast').hidden = false;
+}
+
+function hintOnce(key, text) {
+  try {
+    if (localStorage.getItem('hint-' + key)) return;
+    localStorage.setItem('hint-' + key, '1');
+    showToast(text);
+  } catch (e) { /* localStorage indisponible : pas grave */ }
 }
 
 /* ---------- EXIF ---------- */
@@ -173,16 +269,41 @@ async function extractColors(bitmap) {
   ctx.drawImage(bitmap, 0, 0, size, size);
   const data = ctx.getImageData(0, 0, size, size).data;
   const counts = {};
-  for (let i = 0; i < data.length; i += 4) {
-    const name = classifyPixel(data[i], data[i + 1], data[i + 2]);
-    counts[name] = (counts[name] || 0) + 1;
-  }
+  let brightSum = 0;
   const total = size * size;
-  return Object.entries(counts)
+  for (let i = 0; i < data.length; i += 4) {
+    const r = data[i], g = data[i + 1], b = data[i + 2];
+    counts[classifyPixel(r, g, b)] = (counts[classifyPixel(r, g, b)] || 0) + 1;
+    brightSum += (Math.max(r, g, b) / 255 + Math.min(r, g, b) / 255) / 2;
+  }
+  const bright = brightSum / total;
+  const colors = Object.entries(counts)
     .filter(([, n]) => n / total > 0.12)
     .sort((a, b) => b[1] - a[1])
     .slice(0, 2)
     .map(([name]) => name);
+  return { colors, bright };
+}
+
+async function brightFromBlob(blob) {
+  try {
+    const bitmap = await createImageBitmap(blob);
+    const canvas = document.createElement('canvas');
+    canvas.width = 32;
+    canvas.height = 32;
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    ctx.drawImage(bitmap, 0, 0, 32, 32);
+    const data = ctx.getImageData(0, 0, 32, 32).data;
+    let sum = 0;
+    const n = data.length / 4;
+    for (let i = 0; i < data.length; i += 4) {
+      sum += (Math.max(data[i], data[i + 1], data[i + 2]) / 255 + Math.min(data[i], data[i + 1], data[i + 2]) / 255) / 2;
+    }
+    bitmap.close && bitmap.close();
+    return sum / n;
+  } catch (e) {
+    return undefined;
+  }
 }
 
 function classifyPixel(r, g, b) {
@@ -215,6 +336,51 @@ function classifyPixel(r, g, b) {
   return 'gris';
 }
 
+async function analyzeThumb(blob) {
+  try {
+    const bitmap = await createImageBitmap(blob);
+    const c8 = document.createElement('canvas');
+    c8.width = 8;
+    c8.height = 8;
+    const ctx8 = c8.getContext('2d', { willReadFrequently: true });
+    ctx8.drawImage(bitmap, 0, 0, 8, 8);
+    const d8 = ctx8.getImageData(0, 0, 8, 8).data;
+    const gray8 = [];
+    for (let i = 0; i < 64; i++) {
+      gray8.push(d8[i * 4] * 0.299 + d8[i * 4 + 1] * 0.587 + d8[i * 4 + 2] * 0.114);
+    }
+    const avg = gray8.reduce((a, b) => a + b, 0) / 64;
+    const hash = gray8.map((v) => (v > avg ? '1' : '0')).join('');
+
+    const c64 = document.createElement('canvas');
+    c64.width = 64;
+    c64.height = 64;
+    const ctx64 = c64.getContext('2d', { willReadFrequently: true });
+    ctx64.drawImage(bitmap, 0, 0, 64, 64);
+    const px = ctx64.getImageData(0, 0, 64, 64).data;
+    const gray = new Float32Array(64 * 64);
+    for (let i = 0; i < 64 * 64; i++) {
+      gray[i] = px[i * 4] * 0.299 + px[i * 4 + 1] * 0.587 + px[i * 4 + 2] * 0.114;
+    }
+    let sum = 0, sum2 = 0, n = 0;
+    for (let y = 1; y < 63; y++) {
+      for (let x = 1; x < 63; x++) {
+        const i = y * 64 + x;
+        const lap = 4 * gray[i] - gray[i - 1] - gray[i + 1] - gray[i - 64] - gray[i + 64];
+        sum += lap;
+        sum2 += lap * lap;
+        n++;
+      }
+    }
+    const mean = sum / n;
+    const sharp = sum2 / n - mean * mean;
+    bitmap.close && bitmap.close();
+    return { hash, sharp };
+  } catch (e) {
+    return { hash: null, sharp: undefined };
+  }
+}
+
 function isScreenshot(name, hasExif) {
   const n = normalize(name);
   return /screenshot|screen[_ -]?shot|capture[_ -]?d[_ -]?ecran/.test(n) || (!hasExif && /capture/.test(n));
@@ -237,7 +403,8 @@ async function importFiles(fileList) {
       const dateTaken = parseExifDate(buffer);
       const bitmap = await createImageBitmap(new Blob([buffer], { type: file.type }));
       const thumb = await makeThumb(bitmap);
-      const colors = await extractColors(bitmap);
+      const analysis = await extractColors(bitmap);
+      const sharp = await analyzeThumb(thumb);
       const photo = {
         id: uuid(),
         name: file.name,
@@ -246,7 +413,10 @@ async function importFiles(fileList) {
         dateKnown: !!dateTaken,
         width: bitmap.width,
         height: bitmap.height,
-        colors,
+        colors: analysis.colors,
+        bright: analysis.bright,
+        hash: sharp.hash,
+        sharp: sharp.sharp,
         tags: [],
         blob: file,
         thumb,
@@ -371,40 +541,136 @@ function describeFilters(f) {
   return parts;
 }
 
-/* ---------- rendu ---------- */
+/* ---------- dossiers automatiques ---------- */
+
+function folderCounts() {
+  const years = {};
+  let screenshots = 0, night = 0, dups = 0, blur = 0;
+  for (const p of allPhotos) {
+    if (p.type === 'screenshot') screenshots++;
+    if (typeof p.bright === 'number' && p.bright < NIGHT_BRIGHT) night++;
+    if (p.tags.includes('doublon')) dups++;
+    if (p.tags.includes('flou')) blur++;
+    years[new Date(p.dateTaken).getFullYear()] = (years[new Date(p.dateTaken).getFullYear()] || 0) + 1;
+  }
+  return { screenshots, night, dups, blur, years };
+}
+
+function photoInFolder(p) {
+  if (folder === 'tout') return true;
+  if (folder === 'screenshots') return p.type === 'screenshot';
+  if (folder === 'nuit') return typeof p.bright === 'number' && p.bright < NIGHT_BRIGHT;
+  if (folder === 'doublons') return p.tags.includes('doublon');
+  if (folder === 'floues') return p.tags.includes('flou');
+  if (folder.startsWith('event-')) {
+    const start = +folder.slice(6);
+    const ev = events.find((e) => e.start === start);
+    return ev && p.dateTaken >= ev.start && p.dateTaken <= ev.end;
+  }
+  if (folder.startsWith('year-')) return new Date(p.dateTaken).getFullYear() === +folder.slice(5);
+  return true;
+}
+
+function renderFolders() {
+  events = computeEvents();
+  const box = document.getElementById('folders');
+  const c = folderCounts();
+  const chips = [];
+  chips.push({ key: 'tout', label: `Tout (${allPhotos.length})` });
+  if (c.dups) chips.push({ key: 'doublons', label: `👯 Doublons (${c.dups})` });
+  if (c.blur) chips.push({ key: 'floues', label: `💤 Floues (${c.blur})` });
+  if (c.screenshots) chips.push({ key: 'screenshots', label: `📱 Captures d'écran (${c.screenshots})` });
+  if (c.night) chips.push({ key: 'nuit', label: `🌙 Nuit (${c.night})` });
+  Object.keys(c.years).sort().reverse().forEach((y) => {
+    chips.push({ key: 'year-' + y, label: `📅 ${y} (${c.years[y]})` });
+  });
+  box.innerHTML = '';
+  for (const chip of chips) {
+    const el = document.createElement('span');
+    el.className = 'chip clickable' + (folder === chip.key ? ' active' : '');
+    el.textContent = chip.label;
+    el.addEventListener('click', () => {
+      folder = chip.key;
+      renderFolders();
+      renderGalerie();
+    });
+    box.appendChild(el);
+  }
+
+  const momentsBox = document.getElementById('moments');
+  momentsBox.innerHTML = '';
+  if (events.length) {
+    for (const ev of events.slice(0, 8)) {
+      const el = document.createElement('span');
+      el.className = 'chip clickable' + (folder === 'event-' + ev.start ? ' active' : '');
+      const label = ev.start === ev.end ? shortDate(ev.start) : `${shortDate(ev.start)} → ${shortDate(ev.end)}`;
+      el.textContent = `🎯 ${label} (${ev.n})`;
+      el.addEventListener('click', () => {
+        folder = 'event-' + ev.start;
+        renderFolders();
+        renderGalerie();
+      });
+      momentsBox.appendChild(el);
+    }
+  } else {
+    momentsBox.innerHTML = '<span class="muted small">Les moments (vacances, fêtes, sorties…) apparaîtront ici après le rangement intelligent.</span>';
+  }
+}
+
+function computeEvents() {
+  const photos = allPhotos.filter((p) => p.type !== 'screenshot').sort((a, b) => a.dateTaken - b.dateTaken);
+  const evs = [];
+  let cur = null;
+  for (const p of photos) {
+    if (cur && p.dateTaken - cur.end <= EVENT_GAP) {
+      cur.end = p.dateTaken;
+      cur.n++;
+    } else {
+      cur = { start: p.dateTaken, end: p.dateTaken, n: 1 };
+      evs.push(cur);
+    }
+  }
+  return evs.filter((e) => e.n >= 4).sort((a, b) => b.n - a.n);
+}
+
+/* ---------- rendu galerie ---------- */
+
+function currentList() {
+  const raw = document.getElementById('search').value;
+  const f = parseQuery(raw);
+  let list = allPhotos.slice().filter(photoInFolder);
+  if (raw.trim().length > 0) list = list.filter((p) => photoMatches(p, f));
+  list.sort((a, b) => b.dateTaken - a.dateTaken);
+  return { list, f, hasQuery: raw.trim().length > 0 };
+}
 
 function renderGalerie() {
   const grid = document.getElementById('grid');
   const emptyMsg = document.getElementById('galerie-empty');
   const chipsBox = document.getElementById('search-chips');
-  const raw = document.getElementById('search').value;
-
-  currentQueryFilters = parseQuery(raw);
-  const hasQuery = raw.trim().length > 0;
-  let list = allPhotos.slice();
+  const { list, f, hasQuery } = currentList();
 
   if (hasQuery) {
-    list = list.filter((p) => photoMatches(p, currentQueryFilters));
-    const parts = describeFilters(currentQueryFilters);
+    const parts = describeFilters(f);
     chipsBox.hidden = parts.length === 0;
-    chipsBox.innerHTML = parts.map((t) => `<span class="chip accent">${t}</span>`).join('')
+    chipsBox.innerHTML = parts.map((t) => `<span class="chip accent">${esc(t)}</span>`).join('')
       + `<span class="chip">${list.length} résultat${list.length > 1 ? 's' : ''}</span>`;
   } else {
     chipsBox.hidden = true;
   }
 
-  list.sort((a, b) => b.dateTaken - a.dateTaken);
   grid.innerHTML = '';
-  emptyMsg.hidden = allPhotos.length > 0 || hasQuery;
+  emptyMsg.hidden = list.length > 0;
 
   const frag = document.createDocumentFragment();
   for (const photo of list) {
     const cell = document.createElement('div');
-    cell.className = 'cell';
+    cell.className = 'cell' + (selected.has(photo.id) ? ' selected' : '');
     const img = document.createElement('img');
     img.src = URL.createObjectURL(photo.thumb);
     img.alt = photo.name;
     img.loading = 'lazy';
+    img.draggable = false;
     cell.appendChild(img);
     if (photo.tags.length) {
       const box = document.createElement('div');
@@ -417,42 +683,91 @@ function renderGalerie() {
       }
       cell.appendChild(box);
     }
-    cell.addEventListener('click', () => openLightbox(photo.id));
+    cell.addEventListener('click', () => {
+      if (selecting) toggleSelect(photo.id);
+      else openLightbox(photo.id);
+    });
+    let pressTimer = null;
+    cell.addEventListener('touchstart', () => {
+      pressTimer = setTimeout(() => {
+        pressTimer = null;
+        if (!selecting) setSelecting(true);
+        if (!selected.has(photo.id)) toggleSelect(photo.id);
+      }, 450);
+    }, { passive: true });
+    const cancelPress = () => { if (pressTimer) { clearTimeout(pressTimer); pressTimer = null; } };
+    cell.addEventListener('touchend', cancelPress);
+    cell.addEventListener('touchmove', cancelPress);
     frag.appendChild(cell);
   }
   grid.appendChild(frag);
-  if (hasQuery && list.length === 0 && allPhotos.length > 0) {
-    emptyMsg.hidden = false;
-    emptyMsg.textContent = 'Aucune photo ne correspond. Essayez des mots plus simples : une couleur, un mois, un mot-clé.';
-  } else if (!hasQuery) {
-    emptyMsg.textContent = allPhotos.length === 0
-      ? 'Aucune photo pour l\'instant. Touchez « Importer des photos » : elles restent sur votre téléphone, dans cette application.'
-      : '';
-    emptyMsg.hidden = allPhotos.length > 0;
+
+  if (list.length === 0 && allPhotos.length > 0) {
+    emptyMsg.textContent = 'Aucune photo ici. Essayez un autre dossier ou une recherche plus simple.';
+  } else if (allPhotos.length === 0) {
+    emptyMsg.textContent = 'Aucune photo pour l\'instant. Touchez « Importer » : elles restent sur votre téléphone, dans cette application.';
   }
 }
 
-function renderTagsChips(photo, boxId, withRemove) {
-  const box = document.getElementById(boxId);
-  box.innerHTML = '';
-  for (const t of photo.tags) {
-    const chip = document.createElement('span');
-    chip.className = 'chip accent';
-    chip.textContent = t;
-    if (withRemove) {
-      const x = document.createElement('span');
-      x.className = 'chip-x';
-      x.textContent = '✕';
-      x.addEventListener('click', async () => {
-        photo.tags = photo.tags.filter((v) => v !== t);
-        await idbPut('photos', photo);
-        renderTagsChips(photo, boxId, withRemove);
-        renderGalerie();
-      });
-      chip.appendChild(x);
-    }
-    box.appendChild(chip);
+/* ---------- sélection multiple ---------- */
+
+function setSelecting(on) {
+  selecting = on;
+  if (!on) selected.clear();
+  document.getElementById('btn-select').hidden = on;
+  document.getElementById('btn-import').hidden = on;
+  document.getElementById('sel-bar').hidden = !on;
+  document.getElementById('fab-help').hidden = on;
+  updateSelBar();
+  renderGalerie();
+}
+
+function toggleSelect(id) {
+  if (selected.has(id)) selected.delete(id);
+  else selected.add(id);
+  if (navigator.vibrate) navigator.vibrate(10);
+  updateSelBar();
+  renderGalerie();
+}
+
+function selAll() {
+  const { list } = currentList();
+  for (const p of list) selected.add(p.id);
+  if (navigator.vibrate) navigator.vibrate(15);
+  updateSelBar();
+  renderGalerie();
+}
+
+function updateSelBar() {
+  document.getElementById('sel-count').textContent = selected.size + ' sélectionnée' + (selected.size > 1 ? 's' : '');
+}
+
+async function selDelete() {
+  if (selected.size === 0) return;
+  if (!confirm(`Supprimer ${selected.size} copie(s) de l'application ? (les originales restent dans votre galerie Android)`)) return;
+  for (const id of [...selected]) {
+    await idbDelete('photos', id);
   }
+  allPhotos = allPhotos.filter((p) => !selected.has(p.id));
+  setSelecting(false);
+  renderFolders();
+  renderGalerie();
+}
+
+async function selTag() {
+  if (selected.size === 0) return;
+  const value = (prompt(`Mot-clé à ajouter aux ${selected.size} photos sélectionnées :`) || '').trim().toLowerCase();
+  if (!value) return;
+  for (const p of allPhotos) {
+    if (selected.has(p.id) && !p.tags.includes(value)) {
+      p.tags.push(value);
+      await idbPut('photos', p);
+    }
+  }
+  await recordTagUse(value);
+  setSelecting(false);
+  renderFolders();
+  renderGalerie();
 }
 
 /* ---------- lightbox ---------- */
@@ -486,22 +801,101 @@ function closeLightbox() {
   lbPhotoId = null;
 }
 
+function renderTagsChips(photo, boxId, withRemove) {
+  const box = document.getElementById(boxId);
+  box.innerHTML = '';
+  for (const t of photo.tags) {
+    const chip = document.createElement('span');
+    chip.className = 'chip accent';
+    chip.textContent = t;
+    if (withRemove) {
+      const x = document.createElement('span');
+      x.className = 'chip-x';
+      x.textContent = '✕';
+      x.addEventListener('click', async () => {
+        photo.tags = photo.tags.filter((v) => v !== t);
+        await idbPut('photos', photo);
+        renderTagsChips(photo, boxId, withRemove);
+        renderFolders();
+        renderGalerie();
+      });
+      chip.appendChild(x);
+    }
+    box.appendChild(chip);
+  }
+}
+
 /* ---------- session de tri ---------- */
 
 const tri = { active: false, pool: [], index: 0, keepCount: 0, deleteCount: 0 };
+let triUrl = null;
 
-function startTri() {
-  tri.pool = allPhotos.filter((p) => p.tags.length === 0).sort((a, b) => a.dateTaken - b.dateTaken);
+function lotChips() {
+  const box = document.getElementById('tri-lots');
+  const untagged = allPhotos.filter((p) => p.tags.length === 0);
+  const shots = untagged.filter((p) => p.type === 'screenshot');
+  const years = {};
+  for (const p of untagged) {
+    years[new Date(p.dateTaken).getFullYear()] = (years[new Date(p.dateTaken).getFullYear()] || 0) + 1;
+  }
+  const lots = [
+    { key: 'untagged', label: `Tout le non-trié (${untagged.length})` },
+  ];
+  if (shots.length) lots.push({ key: 'screenshot', label: `📱 Captures d'écran (${shots.length})` });
+  Object.keys(years).sort().reverse().forEach((y) => {
+    lots.push({ key: 'year-' + y, label: `📅 ${y} (${years[y]})` });
+  });
+  box.innerHTML = '';
+  for (const lot of lots) {
+    const el = document.createElement('span');
+    el.className = 'chip clickable big';
+    el.textContent = lot.label;
+    el.addEventListener('click', () => startTri(lot.key));
+    box.appendChild(el);
+  }
+}
+
+async function startTri(lotKey) {
+  let pool = allPhotos.filter((p) => p.tags.length === 0);
+  if (lotKey === 'screenshot') pool = pool.filter((p) => p.type === 'screenshot');
+  else if (lotKey.startsWith('year-')) pool = pool.filter((p) => new Date(p.dateTaken).getFullYear() === +lotKey.slice(5));
+  pool.sort((a, b) => a.dateTaken - b.dateTaken);
+  if (pool.length === 0) {
+    alert('Ce lot est déjà vide : rien à trier !');
+    return;
+  }
+  tri.pool = pool;
   tri.index = 0;
   tri.keepCount = 0;
   tri.deleteCount = 0;
-  if (tri.pool.length === 0) {
-    alert('Toutes vos photos ont déjà des mots-clés. Rien à trier !');
-    return;
-  }
   tri.active = true;
   document.getElementById('tri-start').hidden = true;
   document.getElementById('tri-session').hidden = false;
+  const quick = document.getElementById('tri-quick');
+  const learned = await habitTopTags(6);
+  const labels = [];
+  for (const t of learned) {
+    if (!labels.includes(t)) labels.push(t);
+  }
+  for (const t of QUICK_TAGS) {
+    if (labels.length >= 9) break;
+    if (!labels.includes(t)) labels.push(t);
+  }
+  quick.innerHTML = '';
+  for (const t of labels) {
+    const el = document.createElement('span');
+    el.className = 'chip clickable big' + (learned.includes(t) ? ' learned' : '');
+    el.textContent = t;
+    el.addEventListener('click', () => triTagValue(t));
+    quick.appendChild(el);
+  }
+  const suggest = document.getElementById('tri-suggest');
+  if (learned.length) {
+    suggest.hidden = false;
+    suggest.textContent = `🧠 Vos mots les plus utilisés (en violet) : ${learned.join(', ')} — je les mets en premier pour vous.`;
+  } else {
+    suggest.hidden = true;
+  }
   showTriPhoto();
 }
 
@@ -509,12 +903,14 @@ function endTri() {
   tri.active = false;
   document.getElementById('tri-start').hidden = false;
   document.getElementById('tri-session').hidden = true;
+  lotChips();
+  renderFolders();
   renderGalerie();
 }
 
 function showTriPhoto() {
   if (tri.index >= tri.pool.length) {
-    alert(`Session terminée : ${tri.keepCount} gardées, ${tri.deleteCount} supprimées.`);
+    alert(`Lot terminé : ${tri.keepCount} gardées, ${tri.deleteCount} supprimées.`);
     endTri();
     return;
   }
@@ -526,8 +922,7 @@ function showTriPhoto() {
   }
   if (triUrl) URL.revokeObjectURL(triUrl);
   triUrl = URL.createObjectURL(photo.blob);
-  const img = document.getElementById('tri-img');
-  img.src = triUrl;
+  document.getElementById('tri-img').src = triUrl;
   const card = document.getElementById('tri-card');
   card.classList.remove('swipe-left', 'swipe-right');
   document.getElementById('tri-counter').textContent =
@@ -535,20 +930,30 @@ function showTriPhoto() {
   document.getElementById('tri-bar').style.width = (tri.index / tri.pool.length) * 100 + '%';
   renderTagsChips(photo, 'tri-tags', false);
   document.getElementById('tri-tag-input').value = '';
-  document.getElementById('tri-date') && (document.getElementById('tri-date').textContent = formatDate(photo.dateTaken));
 }
-
-let triUrl = null;
 
 async function triDeleteCurrent() {
   const photo = tri.pool[tri.index];
   await deletePhoto(photo.id);
+  await habitInc('action:delete');
   tri.deleteCount++;
   tri.index++;
   showTriPhoto();
 }
 
 function triKeepCurrent() {
+  habitInc('action:keep');
+  tri.keepCount++;
+  tri.index++;
+  showTriPhoto();
+}
+
+async function triTagValue(value) {
+  const photo = tri.pool[tri.index];
+  if (!photo) return;
+  if (!photo.tags.includes(value)) photo.tags.push(value);
+  await idbPut('photos', photo);
+  await recordTagUse(value);
   tri.keepCount++;
   tri.index++;
   showTriPhoto();
@@ -558,12 +963,113 @@ async function triTagCurrent() {
   const input = document.getElementById('tri-tag-input');
   const value = input.value.trim().toLowerCase();
   if (!value) { triKeepCurrent(); return; }
-  const photo = tri.pool[tri.index];
-  if (!photo.tags.includes(value)) photo.tags.push(value);
-  await idbPut('photos', photo);
-  tri.keepCount++;
-  tri.index++;
-  showTriPhoto();
+  input.value = '';
+  await triTagValue(value);
+}
+
+/* ---------- rangement intelligent ---------- */
+
+function hamming(a, b) {
+  let d = 0;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] !== b[i]) d++;
+  }
+  return d;
+}
+
+async function autoSort() {
+  const progress = document.getElementById('import-progress');
+  const targets = allPhotos.filter((p) => p.tags.length === 0);
+  const needAnalysis = allPhotos.filter((p) => !p.hash);
+  if (targets.length === 0) {
+    alert('Toutes vos photos ont déjà des mots-clés. Rien à classer !');
+    return;
+  }
+  if (!confirm(`Rangement intelligent de ${targets.length} photo(s) non triée(s) :\n\n• détecte les doublons et rafales (garde la meilleure)\n• détecte les photos floues\n• classe captures d'écran → « capture », sombres → « nuit »\n\nVos photos déjà triées ne sont jamais touchées.`)) return;
+
+  progress.hidden = false;
+  const pool = allPhotos.filter((p) => !p.tags.includes('doublon'));
+
+  for (let i = 0; i < needAnalysis.length; i++) {
+    progress.textContent = `Analyse ${i + 1}/${needAnalysis.length}…`;
+    const p = needAnalysis[i];
+    if (!p.hash) {
+      const a = await analyzeThumb(p.thumb);
+      p.hash = a.hash;
+      p.sharp = a.sharp;
+    }
+    if (typeof p.bright !== 'number') {
+      p.bright = await brightFromBlob(p.thumb);
+    }
+    await idbPut('photos', p);
+  }
+
+  progress.textContent = 'Détection des doublons…';
+  const groups = [];
+  const assigned = new Set();
+  const candidates = pool.filter((p) => p.hash);
+  for (let i = 0; i < candidates.length; i++) {
+    if (assigned.has(candidates[i].id)) continue;
+    const group = [candidates[i]];
+    assigned.add(candidates[i].id);
+    for (let j = i + 1; j < candidates.length; j++) {
+      if (assigned.has(candidates[j].id)) continue;
+      if (hamming(candidates[i].hash, candidates[j].hash) <= DUP_HAMMING) {
+        group.push(candidates[j]);
+        assigned.add(candidates[j].id);
+      }
+    }
+    if (group.length > 1) groups.push(group);
+  }
+
+  let dups = 0, blurs = 0, captures = 0, nuits = 0;
+  progress.textContent = 'Classement…';
+  for (const group of groups) {
+    group.sort((a, b) => {
+      const ua = a.tags.length > 0 ? 1 : 0;
+      const ub = b.tags.length > 0 ? 1 : 0;
+      if (ua !== ub) return ub - ua;
+      const sa = typeof a.sharp === 'number' ? a.sharp : 0;
+      const sb = typeof b.sharp === 'number' ? b.sharp : 0;
+      if (sa !== sb) return sb - sa;
+      return (b.width * b.height) - (a.width * a.height);
+    });
+    for (let k = 1; k < group.length; k++) {
+      const p = group[k];
+      if (p.tags.length > 0) continue;
+      p.tags.push('doublon');
+      dups++;
+      await idbPut('photos', p);
+    }
+  }
+
+  for (const p of targets) {
+    if (p.tags.includes('doublon')) continue;
+    if (p.type === 'screenshot' && !p.tags.includes('capture')) {
+      p.tags.push('capture');
+      captures++;
+      await idbPut('photos', p);
+      continue;
+    }
+    if (typeof p.bright === 'number' && p.bright < NIGHT_BRIGHT && !p.tags.includes('nuit')) {
+      p.tags.push('nuit');
+      nuits++;
+      await idbPut('photos', p);
+      continue;
+    }
+    if (p.type !== 'screenshot' && typeof p.sharp === 'number' && p.sharp < BLUR_THRESHOLD && !p.tags.includes('flou')) {
+      p.tags.push('flou');
+      blurs++;
+      await idbPut('photos', p);
+    }
+  }
+  progress.hidden = true;
+
+  const dupGroups = groups.length;
+  alert(`Rangement intelligent terminé !\n\n• ${dupGroups} groupe(s) de doublons détecté(s) → ${dups} photo(s) marquée(s) « doublon »\n• ${blurs} photo(s) floue(s)\n• ${captures} capture(s) d'écran classée(s)\n• ${nuits} photo(s) de nuit classée(s)\n\nOuvrez la Galerie : les dossiers « 👯 Doublons » et « 💤 Floues » vous permettent de tout supprimer d'un coup avec Sélectionner.`);
+  lotChips();
+  renderFolders();
+  renderGalerie();
 }
 
 /* ---------- suppression ---------- */
@@ -573,7 +1079,9 @@ async function deletePhoto(id) {
   if (!photo) return;
   await idbDelete('photos', id);
   allPhotos = allPhotos.filter((p) => p.id !== id);
+  selected.delete(id);
   if (lbPhotoId === id) closeLightbox();
+  renderFolders();
   renderGalerie();
 }
 
@@ -583,12 +1091,14 @@ async function renderStats() {
   const total = allPhotos.length;
   const screenshots = allPhotos.filter((p) => p.type === 'screenshot').length;
   const tagged = allPhotos.filter((p) => p.tags.length > 0).length;
+  const dups = allPhotos.filter((p) => p.tags.includes('doublon')).length;
   const cards = document.getElementById('stats-cards');
   cards.innerHTML = '';
   const data = [
     [total, 'photos'],
-    [tagged, 'avec mots-clés'],
+    [tagged, 'classées'],
     [screenshots, 'captures d\'écran'],
+    [dups, 'doublons à supprimer'],
   ];
   for (const [num, label] of data) {
     const card = document.createElement('div');
@@ -612,8 +1122,8 @@ async function renderStats() {
   if (navigator.storage && navigator.storage.estimate) {
     const est = await navigator.storage.estimate();
     const mb = (est.usage / (1024 * 1024)).toFixed(1);
-    const quotaMb = (est.quota / (1024 * 1024 * 1024)).toFixed(1);
-    document.getElementById('stats-storage').textContent = `${mb} Mo utilisés sur environ ${quotaMb} Go disponibles sur cet appareil.`;
+    const quotaGb = (est.quota / (1024 * 1024 * 1024)).toFixed(1);
+    document.getElementById('stats-storage').textContent = `${mb} Mo utilisés sur environ ${quotaGb} Go disponibles sur cet appareil.`;
   } else {
     document.getElementById('stats-storage').textContent = 'Estimation non disponible sur ce navigateur.';
   }
@@ -625,11 +1135,25 @@ function switchTab(name) {
   document.querySelectorAll('.tab').forEach((t) => t.classList.toggle('active', t.dataset.tab === name));
   document.querySelectorAll('.panel').forEach((p) => p.classList.toggle('active', p.id === 'tab-' + name));
   if (name === 'stats') renderStats();
-  if (name === 'galerie') renderGalerie();
+  if (name === 'galerie') {
+    if (selecting) setSelecting(false);
+    renderFolders();
+    renderGalerie();
+    hintOnce('apui-long', '👆 Astuce : appui long sur une photo pour en sélectionner plusieurs !');
+  }
+  if (name === 'tri') {
+    lotChips();
+    habitSummary().then((line) => {
+      document.getElementById('tri-habit').textContent = line;
+    });
+    hintOnce('tri-geste', '✋ Dans le tri : balayez à droite = garder, à gauche = poubelle.');
+  }
 }
 
 async function refreshAll() {
   allPhotos = await idbAll('photos');
+  renderFolders();
+  lotChips();
   renderGalerie();
 }
 
@@ -657,6 +1181,12 @@ function setup() {
     await refreshAll();
   });
 
+  document.getElementById('btn-select').addEventListener('click', () => setSelecting(true));
+  document.getElementById('sel-cancel').addEventListener('click', () => setSelecting(false));
+  document.getElementById('sel-all').addEventListener('click', selAll);
+  document.getElementById('sel-delete').addEventListener('click', selDelete);
+  document.getElementById('sel-tag').addEventListener('click', selTag);
+
   document.getElementById('lb-close').addEventListener('click', closeLightbox);
   document.getElementById('lb-tag-btn').addEventListener('click', async () => {
     const input = document.getElementById('lb-tag-input');
@@ -665,8 +1195,10 @@ function setup() {
     if (photo && value && !photo.tags.includes(value)) {
       photo.tags.push(value);
       await idbPut('photos', photo);
+      await recordTagUse(value);
       input.value = '';
       renderTagsChips(photo, 'lb-tags', true);
+      renderFolders();
       renderGalerie();
     }
   });
@@ -676,7 +1208,7 @@ function setup() {
     }
   });
 
-  document.getElementById('btn-tri-start').addEventListener('click', startTri);
+  document.getElementById('btn-auto').addEventListener('click', autoSort);
   document.getElementById('tri-stop').addEventListener('click', endTri);
   document.getElementById('tri-keep').addEventListener('click', triKeepCurrent);
   document.getElementById('tri-delete').addEventListener('click', triDeleteCurrent);
@@ -695,6 +1227,15 @@ function setup() {
     if (dx > 60) triKeepCurrent();
     else if (dx < -60) triDeleteCurrent();
   }, { passive: true });
+
+  const grid = document.getElementById('grid');
+  grid.addEventListener('contextmenu', (e) => e.preventDefault());
+
+  document.getElementById('fab-help').addEventListener('click', showHelp);
+  document.getElementById('help-close').addEventListener('click', hideHelp);
+  document.getElementById('toast-ok').addEventListener('click', () => {
+    document.getElementById('toast').hidden = true;
+  });
 
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist();
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');

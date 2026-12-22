@@ -30,26 +30,42 @@
   <section id="tab-galerie" class="panel active">
     <div class="search-wrap">
       <input id="search" type="search" inputmode="search"
-        placeholder="Recherchez en français : « plage été 2023 », « captures d'écran bleu »…"
+        placeholder="Recherchez : « plage été 2023 », « captures bleu »…"
         autocomplete="off">
       <button id="search-clear" class="icon-btn" hidden aria-label="Effacer la recherche">✕</button>
     </div>
     <div id="search-chips" class="chips" hidden></div>
+    <p class="muted small folders-title">Dossiers automatiques</p>
+    <div id="folders" class="chips"></div>
+    <p class="muted small folders-title">Moments détectés</p>
+    <div id="moments" class="chips"></div>
     <div class="galerie-actions">
-      <button id="btn-import" class="btn primary">＋ Importer des photos</button>
+      <button id="btn-import" class="btn primary">＋ Importer</button>
+      <button id="btn-select" class="btn">Sélectionner</button>
       <span id="import-progress" hidden></span>
     </div>
     <input id="file-input" type="file" accept="image/jpeg,image/png,image/webp,image/gif" multiple hidden>
-    <p id="galerie-empty" class="empty">Aucune photo pour l'instant. Touchez « Importer des photos » : elles restent sur votre téléphone, dans cette application.</p>
+    <p id="galerie-empty" class="empty">Aucune photo pour l'instant. Touchez « Importer » : elles restent sur votre téléphone, dans cette application.</p>
     <div id="grid" class="grid"></div>
+    <div id="sel-bar" class="sel-bar" hidden>
+      <span id="sel-count" class="muted"></span>
+      <button id="sel-all" class="btn small">Tout ✓</button>
+      <button id="sel-tag" class="btn small">🏷 Nommer</button>
+      <button id="sel-delete" class="btn danger small">🗑 Poubelle</button>
+      <button id="sel-cancel" class="btn ghost small">✕</button>
+    </div>
   </section>
 
   <section id="tab-tri" class="panel">
     <div id="tri-start">
       <h2>Grand tri</h2>
-      <p>Venez à bout de vos photos non triées, quelques minutes à la fois. Balayez à droite pour garder, à gauche pour supprimer, ou utilisez les boutons.</p>
+      <p>Choisissez un lot à classer, puis balayez à droite pour garder, à gauche pour supprimer — ou touchez une catégorie pour taguer et passer à la suite.</p>
+      <p class="folders-title muted small">Lots à trier</p>
+      <div id="tri-lots" class="chips"></div>
+      <button id="btn-auto" class="btn auto">⚡ Rangement intelligent (1 clic)</button>
+      <p class="note">L'app analyse toute seule : doublons et rafales (elle garde la meilleure photo), photos floues, captures d'écran, photos de nuit, moments de vie. Ensuite, 3 gestes suffisent pour faire de la place.</p>
+      <p id="tri-habit" class="muted small"></p>
       <p class="note">Supprimer retire la copie de l'application. Pensez à supprimer aussi l'originale dans votre galerie Android.</p>
-      <button id="btn-tri-start" class="btn primary">Commencer une session de tri</button>
     </div>
     <div id="tri-session" hidden>
       <div class="tri-progress"><div id="tri-bar"></div></div>
@@ -57,14 +73,16 @@
       <div id="tri-card" class="tri-card">
         <img id="tri-img" alt="Photo en cours de tri" draggable="false">
       </div>
-      <div id="tri-tags" class="chips"></div>
+      <p class="folders-title muted small">Catégories rapides (1 appui = tagué + suivant)</p>
+      <div id="tri-quick" class="chips"></div>
+      <p id="tri-suggest" class="muted small" hidden></p>
       <div class="tri-actions">
         <button id="tri-delete" class="btn danger">🗑 Supprimer</button>
         <button id="tri-keep" class="btn primary">Garder ✓</button>
       </div>
       <div class="tri-tag-add">
-        <input id="tri-tag-input" type="text" placeholder="Ajouter un mot-clé (ex : plage, famille…)">
-        <button id="tri-tag-add-btn" class="btn">Taguer &amp; suivant</button>
+        <input id="tri-tag-input" type="text" placeholder="Autre mot-clé…">
+        <button id="tri-tag-add-btn" class="btn">Taguer</button>
       </div>
       <p class="hint">Astuce : balayez la photo → droite = garder, gauche = supprimer.</p>
       <button id="tri-stop" class="btn ghost">Terminer la session</button>
@@ -89,15 +107,27 @@
     </ol>
     <h2>Confidentialité</h2>
     <p>Tout se passe dans votre navigateur : les photos sont enregistrées dans le stockage local de l'application (IndexedDB), l'analyse des dates, couleurs et mots-clés est faite par le téléphone lui-même. <strong>Aucun serveur, aucun compte, aucun envoi.</strong> Vous pouvez vérifier le code : il ne contient aucun appel réseau.</p>
+    <h2>Le tri qui ne vous prend pas de temps</h2>
+    <ol>
+      <li><strong>⚡ Rangement intelligent</strong> (onglet Tri, 1 clic) : l'app détecte seule les doublons, les rafales, les photos floues, les captures d'écran, les photos de nuit — et regroupe vos moments de vie.</li>
+      <li><strong>Galerie</strong> : touchez un dossier (👯 Doublons, 💤 Floues…) → <strong>Sélectionner</strong> → <strong>Tout ✓</strong> → <strong>🗑 Poubelle</strong>. Trois gestes, des centaines de photos.</li>
+      <li><strong>Appui long sur une photo</strong> = sélection directe. Touchez d'autres photos pour les ajouter, puis poubelle ou nom.</li>
+      <li>Envie de nommer ? <strong>Sélectionnez</strong> puis <strong>🏷 Nommer</strong> : écrivez « famille », « plage »… et retrouvez tout dans la recherche.</li>
+    </ol>
+    <h2>Gestes</h2>
+    <ul>
+      <li><strong>Appui long</strong> sur une photo : entrer en sélection</li>
+      <li><strong>Touchez</strong> les photos une à une : elles s'ajoutent (petit ✓ violet)</li>
+      <li>Dans le tri : <strong>balayez à droite</strong> = garder, <strong>à gauche</strong> = poubelle</li>
+    </ul>
     <h2>Recherche naturelle</h2>
     <p>Tapez une phrase comme vous pensez, l'app comprend :</p>
     <ul>
       <li>les dates : « plage <strong>2023</strong> », « <strong>juin</strong> famille », « <strong>été 2022</strong> », « <strong>hier</strong> », « <strong>le mois dernier</strong> », « <strong>il y a 2 ans</strong> »</li>
       <li>les couleurs : « le <strong>bleu</strong> avec papa », « photos <strong>rouges</strong> »</li>
-      <li>les formats : « <strong>portrait</strong> », « <strong>captures d'écran</strong> »</li>
-      <li>vos mots-clés ajoutés au fil du tri : « <strong>famille</strong> », « <strong>plage</strong> »…</li>
+      <li>les formats : « <strong>portrait</strong> », « <strong>captures d'écran</strong> », « <strong>nuit</strong> »</li>
+      <li>vos mots-clés : « <strong>famille</strong> », « <strong>plage</strong> »…</li>
     </ul>
-    <p>Combine-les librement : « captures d'écran 2024 portrait ».</p>
     <h2>Limites honnêtes</h2>
     <ul>
       <li>Les vidéos ne sont pas gérées (photos uniquement).</li>
@@ -121,6 +151,26 @@
       <button id="lb-delete" class="btn danger small">🗑 Supprimer</button>
     </div>
   </div>
+</div>
+
+<button id="fab-help" class="fab" aria-label="Aide">?</button>
+<div id="help-pop" hidden>
+  <div class="help-card">
+    <h3>Petit rappel 😊</h3>
+    <ul>
+      <li>👆 <strong>Appui long</strong> sur une photo = la sélectionner, puis touchez les autres</li>
+      <li>👯 Dossier <strong>Doublons</strong> → <strong>Tout ✓</strong> → <strong>🗑 Poubelle</strong> : de la place en 3 gestes</li>
+      <li>⚡ Onglet <strong>Tri</strong> → <strong>Rangement intelligent</strong> : l'app classe toute seule</li>
+      <li>🔍 Écrivez comme vous pensez : « plage été 2023 », « captures bleu »</li>
+      <li>✋ Dans le tri : balayez à <strong>droite</strong> = garder, à <strong>gauche</strong> = poubelle</li>
+      <li>🧠 L'app <strong>apprend de vous</strong> : vos mots les plus utilisés remontent tout seuls</li>
+    </ul>
+    <button id="help-close" class="btn primary">J'ai compris</button>
+  </div>
+</div>
+<div id="toast" class="toast" hidden>
+  <span id="toast-text"></span>
+  <button id="toast-ok" class="btn small primary">OK !</button>
 </div>
 
 <script src="app.js"></script>

@@ -1,6 +1,6 @@
 'use strict';
 
-const CACHE = 'photo-ranger-v2';
+const CACHE = 'photo-ranger-v4';
 const ASSETS = [
   './',
   './index.html',
