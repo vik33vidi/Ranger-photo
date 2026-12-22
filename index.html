@@ -21,7 +21,7 @@
   <nav class="tabs" role="tablist">
     <button class="tab active" data-tab="galerie" role="tab">Galerie</button>
     <button class="tab" data-tab="tri" role="tab">Tri</button>
-    <button class="tab" data-tab="stats" role="tab">Stats</button>
+    <button class="tab" data-tab="stats" role="tab">Analyse</button>
     <button class="tab" data-tab="aide" role="tab">Aide</button>
   </nav>
 </header>
@@ -90,11 +90,27 @@
   </section>
 
   <section id="tab-stats" class="panel">
-    <h2>Vos photos</h2>
+    <h2>📊 Analyse de vos photos</h2>
     <div id="stats-cards" class="cards"></div>
-    <h2>Répartition par année</h2>
+
+    <h2>🏆 Votre meilleur jour probable</h2>
+    <p class="muted small">Croisement entre vos habitudes, la lumière et les couleurs de vos photos : le jour où tout se combine le mieux.</p>
+    <div id="stats-days"></div>
+    <p id="stats-day-verdict" class="verdict"></p>
+
+    <h2>🌅 Votre heure magique</h2>
+    <p class="muted small">L'heure où vos photos sont les plus lumineuses et vivantes — souvent la « golden hour ».</p>
+    <div id="stats-hours"></div>
+    <p id="stats-magic-text" class="verdict"></p>
+
+    <h2>🌤 La météo racontée par vos photos</h2>
+    <p class="muted small">Déduite du décor, sans capteur : bleu profond = ☀️ dégagé, gris doux = 🌥 couvert, presque noir = 🌙 nuit.</p>
+    <div id="stats-weather"></div>
+    <p id="stats-weather-verdict" class="verdict"></p>
+
+    <h2>📚 Par année</h2>
     <div id="stats-years" class="bars"></div>
-    <h2>Stockage</h2>
+    <h2>💾 Stockage</h2>
     <div id="stats-storage" class="muted">…</div>
   </section>
 

@@ -1087,8 +1087,100 @@ async function deletePhoto(id) {
 
 /* ---------- statistiques ---------- */
 
+/* ---------- analyse ---------- */
+
+const DAYS_FR = ['Dimanche', 'Lundi', 'Mardi', 'Mercredi', 'Jeudi', 'Vendredi', 'Samedi'];
+
+function vividScore(p) {
+  const gray = ['noir', 'blanc', 'gris', 'marron'];
+  const color = p.colors.filter((c) => !gray.includes(c)).length;
+  return color * 0.5 + (typeof p.bright === 'number' ? p.bright : 0);
+}
+
+function weatherOf(p) {
+  if (typeof p.bright === 'number' && p.bright < NIGHT_BRIGHT) return 'nuit';
+  if (p.colors.includes('bleu') || p.colors.includes('turquoise')) return 'degage';
+  if (typeof p.bright === 'number' && p.bright > 0.55
+      && p.colors.some((c) => ['vert', 'jaune', 'rouge', 'orange'].includes(c))) return 'degage';
+  return 'couvert';
+}
+
+function pct(n, total) {
+  return total ? Math.round((n / total) * 100) : 0;
+}
+
+function renderDays(analysis) {
+  const box = document.getElementById('stats-days');
+  const days = DAYS_FR.map((name, i) => {
+    const a = analysis[i] || { n: 0, bright: 0, vivid: 0 };
+    const score = a.n * (0.5 + a.bright + a.vivid * 0.3);
+    return { name, ...a, score };
+  });
+  const max = Math.max(1, ...days.map((d) => d.score));
+  const winner = days.reduce((best, d) => (d.score > best.score ? d : best), days[0]);
+  box.innerHTML = days.map((d) =>
+    `<div class="bar-row${d.name === winner.name && winner.score > 0 ? ' winner' : ''}">` +
+    `<span class="bar-year">${d.name.slice(0, 3)}</span>` +
+    `<div class="bar-track"><div class="bar-fill" style="width:${(d.score / max) * 100}%"></div></div>` +
+    `<span class="bar-num">${d.n}</span></div>`
+  ).join('');
+  const verdict = document.getElementById('stats-day-verdict');
+  if (winner.score > 0) {
+    const share = pct(winner.n, analysis.reduce((s, a) => s + a.n, 0));
+    const light = winner.bright > 0.55 ? 'une très belle lumière' : winner.bright > 0.4 ? 'une lumière correcte' : 'une lumière douce';
+    verdict.textContent = `🏆 ${winner.name} est votre meilleur jour probable : ${share} % de vos photos y sont prises, avec ${light} et des couleurs vivantes.`;
+  } else {
+    verdict.textContent = 'Importez quelques photos pour découvrir votre meilleur jour.';
+  }
+}
+
+function renderHours(analysis) {
+  const box = document.getElementById('stats-hours');
+  const hours = analysis.map((h) => h || { n: 0, bright: 0, vivid: 0 });
+  const maxN = Math.max(1, ...hours.map((h) => h.n));
+  const winner = hours.reduce((best, h, i) => (h.n * (0.5 + h.bright + h.vivid * 0.3) > best.n * (0.5 + best.bright + best.vivid * 0.3) ? { ...h, i } : best), { ...hours[0], i: 0 });
+  box.innerHTML = hours.map((h, i) =>
+    `<div class="bar-row hour${i === winner.i && h.n > 0 ? ' winner' : ''}">` +
+    `<span class="bar-year">${String(i).padStart(2, '0')}h</span>` +
+    `<div class="bar-track"><div class="bar-fill" style="width:${(h.n / maxN) * 100}%"></div></div>` +
+    `<span class="bar-num">${h.n}</span></div>`
+  ).join('');
+  const text = document.getElementById('stats-magic-text');
+  if (winner.n > 0) {
+    const moment = winner.i >= 17 && winner.i <= 20 ? 'la golden hour — la plus belle lumière du jour' : winner.i >= 6 && winner.i <= 9 ? 'le lever du soleil, tout en douceur' : winner.i >= 11 && winner.i <= 15 ? 'le plein jour' : 'la nuit';
+    text.textContent = `🌅 Votre heure magique : ${winner.i} h — vos photos y sont les plus réussies. C'est souvent ${moment}.`;
+  } else {
+    text.textContent = 'Importez des photos pour trouver votre heure magique.';
+  }
+}
+
+function renderWeather(analysis) {
+  const box = document.getElementById('stats-weather');
+  const rows = [];
+  let bestSun = { n: 0, i: -1 };
+  for (let m = 0; m < 12; m++) {
+    const a = analysis[m];
+    if (!a || a.total < 5) continue;
+    if (a.degage > bestSun.n) bestSun = { n: a.degage, i: m };
+    rows.push(
+      `<div class="wx-row"><span class="wx-month">${MONTHS_FR[m].slice(0, 4)}</span>` +
+      `<div class="wx"><span class="wx-sun">☀️ ${pct(a.degage, a.total)} %</span>` +
+      `<span class="wx-cloud">🌥 ${pct(a.couvert, a.total)} %</span>` +
+      `<span class="wx-night">🌙 ${pct(a.nuit, a.total)} %</span></div></div>`
+    );
+  }
+  box.innerHTML = rows.join('') || '<p class="muted small">Importez des photos pour reconstituer votre météo.</p>';
+  const verdict = document.getElementById('stats-weather-verdict');
+  if (bestSun.i >= 0) {
+    verdict.textContent = `☀️ D'après le décor de vos photos, votre mois le plus dégagé est ${MONTHS_FR[bestSun.i]} — c'est probablement là que la météo vous sourit le plus.`;
+  } else {
+    verdict.textContent = '';
+  }
+}
+
 async function renderStats() {
   const total = allPhotos.length;
+  const realPhotos = allPhotos.filter((p) => p.type !== 'screenshot');
   const screenshots = allPhotos.filter((p) => p.type === 'screenshot').length;
   const tagged = allPhotos.filter((p) => p.tags.length > 0).length;
   const dups = allPhotos.filter((p) => p.tags.includes('doublon')).length;
@@ -1097,8 +1189,8 @@ async function renderStats() {
   const data = [
     [total, 'photos'],
     [tagged, 'classées'],
-    [screenshots, 'captures d\'écran'],
     [dups, 'doublons à supprimer'],
+    [screenshots, 'captures d\'écran'],
   ];
   for (const [num, label] of data) {
     const card = document.createElement('div');
@@ -1107,11 +1199,33 @@ async function renderStats() {
     cards.appendChild(card);
   }
 
+  const byDay = Array.from({ length: 7 }, () => ({ n: 0, brightSum: 0, vividSum: 0 }));
+  const byHour = Array.from({ length: 24 }, () => ({ n: 0, brightSum: 0, vividSum: 0 }));
+  const byMonth = Array.from({ length: 12 }, () => ({ total: 0, degage: 0, couvert: 0, nuit: 0 }));
   const byYear = {};
-  for (const p of allPhotos) {
-    const y = new Date(p.dateTaken).getFullYear();
+
+  for (const p of realPhotos) {
+    const d = new Date(p.dateTaken);
+    const bright = typeof p.bright === 'number' ? p.bright : 0;
+    const vivid = vividScore(p);
+    const day = byDay[d.getDay()];
+    day.n++; day.brightSum += bright; day.vividSum += vivid;
+    const hour = byHour[d.getHours()];
+    hour.n++; hour.brightSum += bright; hour.vividSum += vivid;
+    const w = weatherOf(p);
+    const month = byMonth[d.getMonth()];
+    month.total++;
+    month[w]++;
+    const y = d.getFullYear();
     byYear[y] = (byYear[y] || 0) + 1;
   }
+  byDay.forEach((a) => { if (a.n) { a.bright = a.brightSum / a.n; a.vivid = a.vividSum / a.n; } });
+  byHour.forEach((a) => { if (a.n) { a.bright = a.brightSum / a.n; a.vivid = a.vividSum / a.n; } });
+
+  renderDays(byDay);
+  renderHours(byHour);
+  renderWeather(byMonth);
+
   const years = Object.keys(byYear).sort();
   const max = Math.max(1, ...Object.values(byYear));
   const bars = document.getElementById('stats-years');

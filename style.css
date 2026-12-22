@@ -261,6 +261,28 @@ main { padding: 16px 16px calc(env(safe-area-inset-bottom, 0px) + 96px); max-wid
 @keyframes grow { from { width: 0 !important; } }
 .bars .bar-num { width: 40px; text-align: right; font-size: .8rem; color: var(--muted); }
 
+.verdict {
+  background: rgba(139, 124, 247, .12);
+  border: 1px solid rgba(139, 124, 247, .35);
+  border-radius: var(--radius-sm);
+  padding: 12px 14px; font-size: .9rem; line-height: 1.55;
+  animation: fadeIn .3s ease;
+}
+
+.bar-row.winner .bar-year { color: var(--accent-2); font-weight: 700; }
+.bar-row.winner .bar-fill { box-shadow: 0 0 12px rgba(76, 201, 240, .7); }
+
+.wx-row { display: flex; align-items: center; gap: 10px; margin: 7px 0; }
+.wx-month { width: 44px; color: var(--muted); font-size: .85rem; text-transform: capitalize; }
+.wx { flex: 1; display: flex; gap: 6px; flex-wrap: wrap; }
+.wx span {
+  border-radius: 999px; padding: 4px 10px; font-size: .78rem;
+  background: var(--bg-2); border: 1px solid var(--bg-3);
+}
+.wx-sun { color: #ffd166; }
+.wx-cloud { color: var(--muted); }
+.wx-night { color: var(--accent-2); }
+
 /* ---------- lightbox ---------- */
 
 #lightbox {
