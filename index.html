@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0f1020">
+<meta name="description" content="Rangement de photos 100% local — aucune donnée ne quitte votre téléphone.">
+<title>PhotoRanger</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <span class="brand-dot"></span>
+    <h1>PhotoRanger</h1>
+    <span class="badge-local" title="Aucune donnée ne quitte votre téléphone">100 % local</span>
+  </div>
+  <nav class="tabs" role="tablist">
+    <button class="tab active" data-tab="galerie" role="tab">Galerie</button>
+    <button class="tab" data-tab="tri" role="tab">Tri</button>
+    <button class="tab" data-tab="stats" role="tab">Stats</button>
+    <button class="tab" data-tab="aide" role="tab">Aide</button>
+  </nav>
+</header>
+
+<main>
+  <section id="tab-galerie" class="panel active">
+    <div class="search-wrap">
+      <input id="search" type="search" inputmode="search"
+        placeholder="Recherchez en français : « plage été 2023 », « captures d'écran bleu »…"
+        autocomplete="off">
+      <button id="search-clear" class="icon-btn" hidden aria-label="Effacer la recherche">✕</button>
+    </div>
+    <div id="search-chips" class="chips" hidden></div>
+    <div class="galerie-actions">
+      <button id="btn-import" class="btn primary">＋ Importer des photos</button>
+      <span id="import-progress" hidden></span>
+    </div>
+    <input id="file-input" type="file" accept="image/jpeg,image/png,image/webp,image/gif" multiple hidden>
+    <p id="galerie-empty" class="empty">Aucune photo pour l'instant. Touchez « Importer des photos » : elles restent sur votre téléphone, dans cette application.</p>
+    <div id="grid" class="grid"></div>
+  </section>
+
+  <section id="tab-tri" class="panel">
+    <div id="tri-start">
+      <h2>Grand tri</h2>
+      <p>Venez à bout de vos photos non triées, quelques minutes à la fois. Balayez à droite pour garder, à gauche pour supprimer, ou utilisez les boutons.</p>
+      <p class="note">Supprimer retire la copie de l'application. Pensez à supprimer aussi l'originale dans votre galerie Android.</p>
+      <button id="btn-tri-start" class="btn primary">Commencer une session de tri</button>
+    </div>
+    <div id="tri-session" hidden>
+      <div class="tri-progress"><div id="tri-bar"></div></div>
+      <p id="tri-counter" class="tri-counter"></p>
+      <div id="tri-card" class="tri-card">
+        <img id="tri-img" alt="Photo en cours de tri" draggable="false">
+      </div>
+      <div id="tri-tags" class="chips"></div>
+      <div class="tri-actions">
+        <button id="tri-delete" class="btn danger">🗑 Supprimer</button>
+        <button id="tri-keep" class="btn primary">Garder ✓</button>
+      </div>
+      <div class="tri-tag-add">
+        <input id="tri-tag-input" type="text" placeholder="Ajouter un mot-clé (ex : plage, famille…)">
+        <button id="tri-tag-add-btn" class="btn">Taguer &amp; suivant</button>
+      </div>
+      <p class="hint">Astuce : balayez la photo → droite = garder, gauche = supprimer.</p>
+      <button id="tri-stop" class="btn ghost">Terminer la session</button>
+    </div>
+  </section>
+
+  <section id="tab-stats" class="panel">
+    <h2>Vos photos</h2>
+    <div id="stats-cards" class="cards"></div>
+    <h2>Répartition par année</h2>
+    <div id="stats-years" class="bars"></div>
+    <h2>Stockage</h2>
+    <div id="stats-storage" class="muted">…</div>
+  </section>
+
+  <section id="tab-aide" class="panel">
+    <h2>Installer sur votre téléphone</h2>
+    <ol>
+      <li>Ouvrez cette page dans <strong>Chrome</strong> sur votre Android.</li>
+      <li>Menu ⋮ → <strong>« Ajouter à l'écran d'accueil »</strong>.</li>
+      <li>L'application s'installe comme une vraie app, et fonctionne <strong>sans connexion</strong>.</li>
+    </ol>
+    <h2>Confidentialité</h2>
+    <p>Tout se passe dans votre navigateur : les photos sont enregistrées dans le stockage local de l'application (IndexedDB), l'analyse des dates, couleurs et mots-clés est faite par le téléphone lui-même. <strong>Aucun serveur, aucun compte, aucun envoi.</strong> Vous pouvez vérifier le code : il ne contient aucun appel réseau.</p>
+    <h2>Recherche naturelle</h2>
+    <p>Tapez une phrase comme vous pensez, l'app comprend :</p>
+    <ul>
+      <li>les dates : « plage <strong>2023</strong> », « <strong>juin</strong> famille », « <strong>été 2022</strong> », « <strong>hier</strong> », « <strong>le mois dernier</strong> », « <strong>il y a 2 ans</strong> »</li>
+      <li>les couleurs : « le <strong>bleu</strong> avec papa », « photos <strong>rouges</strong> »</li>
+      <li>les formats : « <strong>portrait</strong> », « <strong>captures d'écran</strong> »</li>
+      <li>vos mots-clés ajoutés au fil du tri : « <strong>famille</strong> », « <strong>plage</strong> »…</li>
+    </ul>
+    <p>Combine-les librement : « captures d'écran 2024 portrait ».</p>
+    <h2>Limites honnêtes</h2>
+    <ul>
+      <li>Les vidéos ne sont pas gérées (photos uniquement).</li>
+      <li>L'app ne peut pas supprimer des photos dans votre galerie Android : elle gère ses copies et vous guide pour le reste.</li>
+      <li>Si vous videz les données du navigateur, les photos importées sont perdues : gardez vos originaux dans la galerie.</li>
+    </ul>
+  </section>
+</main>
+
+<div id="lightbox" hidden>
+  <button id="lb-close" class="icon-btn" aria-label="Fermer">✕</button>
+  <img id="lb-img" alt="Photo">
+  <div class="lb-info">
+    <p id="lb-date" class="muted"></p>
+    <p id="lb-name" class="muted small"></p>
+    <div id="lb-colors" class="chips"></div>
+    <div id="lb-tags" class="chips"></div>
+    <div class="lb-actions">
+      <input id="lb-tag-input" type="text" placeholder="Ajouter un mot-clé">
+      <button id="lb-tag-btn" class="btn small">Taguer</button>
+      <button id="lb-delete" class="btn danger small">🗑 Supprimer</button>
+    </div>
+  </div>
+</div>
+
+<script src="app.js"></script>
+</body>
+</html>
