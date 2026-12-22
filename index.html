@@ -23,11 +23,13 @@
     <button class="tab" data-tab="tri" role="tab">Tri</button>
     <button class="tab" data-tab="stats" role="tab">Analyse</button>
     <button class="tab" data-tab="aide" role="tab">Aide</button>
+    <button class="tab" data-tab="reglages" role="tab">Réglages</button>
   </nav>
 </header>
 
 <main>
   <section id="tab-galerie" class="panel active">
+    <div id="memories" class="memories" hidden></div>
     <div class="search-wrap">
       <input id="search" type="search" inputmode="search"
         placeholder="Recherchez : « plage été 2023 », « captures bleu »…"
@@ -42,11 +44,13 @@
     <div class="galerie-actions">
       <button id="btn-import" class="btn primary">＋ Importer</button>
       <button id="btn-select" class="btn">Sélectionner</button>
+      <button id="btn-story" class="btn">▶︎ Récit</button>
       <span id="import-progress" hidden></span>
     </div>
     <input id="file-input" type="file" accept="image/jpeg,image/png,image/webp,image/gif" multiple hidden>
     <p id="galerie-empty" class="empty">Aucune photo pour l'instant. Touchez « Importer » : elles restent sur votre téléphone, dans cette application.</p>
     <div id="grid" class="grid"></div>
+    <div id="grid-sentinel"></div>
     <div id="sel-bar" class="sel-bar" hidden>
       <span id="sel-count" class="muted"></span>
       <button id="sel-all" class="btn small">Tout ✓</button>
@@ -59,6 +63,15 @@
   <section id="tab-tri" class="panel">
     <div id="tri-start">
       <h2>Grand tri</h2>
+      <div id="score-wrap" hidden>
+        <div class="score-line">
+          <div id="score-ring" class="score-ring"><span id="score-num"></span></div>
+          <div class="score-legend">
+            <strong id="score-title"></strong>
+            <span id="score-text" class="muted small"></span>
+          </div>
+        </div>
+      </div>
       <p>Choisissez un lot à classer, puis balayez à droite pour garder, à gauche pour supprimer — ou touchez une catégorie pour taguer et passer à la suite.</p>
       <p class="folders-title muted small">Lots à trier</p>
       <div id="tri-lots" class="chips"></div>
@@ -70,17 +83,23 @@
     <div id="tri-session" hidden>
       <div class="tri-progress"><div id="tri-bar"></div></div>
       <p id="tri-counter" class="tri-counter"></p>
+      <div id="tri-pack" class="tri-pack" hidden></div>
+      <div id="tri-pack-actions" class="tri-actions" hidden>
+        <button id="pack-delete" class="btn danger">🗑 Tout supprimer</button>
+        <button id="pack-keep" class="btn primary">✓ Tout garder</button>
+      </div>
+      <button id="pack-single" class="btn ghost" hidden>✋ Trier ces photos une à une</button>
       <div id="tri-card" class="tri-card">
         <img id="tri-img" alt="Photo en cours de tri" draggable="false">
       </div>
       <p class="folders-title muted small">Catégories rapides (1 appui = tagué + suivant)</p>
       <div id="tri-quick" class="chips"></div>
       <p id="tri-suggest" class="muted small" hidden></p>
-      <div class="tri-actions">
+      <div id="tri-actions" class="tri-actions">
         <button id="tri-delete" class="btn danger">🗑 Supprimer</button>
         <button id="tri-keep" class="btn primary">Garder ✓</button>
       </div>
-      <div class="tri-tag-add">
+      <div id="tri-tag-add" class="tri-tag-add">
         <input id="tri-tag-input" type="text" placeholder="Autre mot-clé…">
         <button id="tri-tag-add-btn" class="btn">Taguer</button>
       </div>
@@ -153,6 +172,42 @@
   </section>
 </main>
 
+  <section id="tab-reglages" class="panel">
+    <h2>⚙️ Réglages</h2>
+    <p class="muted small">Tout est modifiable ici, sans jamais toucher au code.</p>
+
+    <h2>Mes catégories rapides</h2>
+    <p class="muted small">Elles apparaissent dans le tri, à un appui. Touchez ✕ pour retirer.</p>
+    <div id="set-cats" class="chips"></div>
+    <div id="tri-tag-add" class="tri-tag-add">
+      <input id="set-cat-input" type="text" placeholder="Nouvelle catégorie…">
+      <button id="set-cat-add" class="btn">Ajouter</button>
+    </div>
+
+    <h2>Taille des vignettes</h2>
+    <div id="set-sizes" class="chips">
+      <span class="chip clickable" data-size="s">Compact</span>
+      <span class="chip clickable" data-size="m">Confort</span>
+      <span class="chip clickable" data-size="l">Grand format</span>
+    </div>
+
+    <h2>💾 Sauvegarde de secours</h2>
+    <p class="muted small">Vos photos restent dans le téléphone, mais ce fichier protège vos mots-clés et réglages si vous changez de téléphone ou videz le navigateur.</p>
+    <div class="set-row">
+      <button id="set-export" class="btn">⬇️ Exporter</button>
+      <button id="set-import" class="btn">⬆️ Restaurer</button>
+    </div>
+    <input id="set-import-file" type="file" accept="application/json,.json" hidden>
+    <p id="set-import-result" class="muted small"></p>
+
+    <h2>Zone délicate</h2>
+    <div class="set-row">
+      <button id="set-reset" class="btn ghost">🧠 Oublier mon apprentissage</button>
+      <button id="set-wipe" class="btn danger">🗑 Tout effacer</button>
+    </div>
+    <p class="note">« Tout effacer » supprime les copies de l'application (photos + tags). Vos originales restent dans la galerie Android.</p>
+  </section>
+
 <div id="lightbox" hidden>
   <button id="lb-close" class="icon-btn" aria-label="Fermer">✕</button>
   <img id="lb-img" alt="Photo">
@@ -164,9 +219,17 @@
     <div class="lb-actions">
       <input id="lb-tag-input" type="text" placeholder="Ajouter un mot-clé">
       <button id="lb-tag-btn" class="btn small">Taguer</button>
+      <button id="lb-share" class="btn small">↗ Partager</button>
       <button id="lb-delete" class="btn danger small">🗑 Supprimer</button>
     </div>
   </div>
+</div>
+
+<div id="story" hidden>
+  <img id="story-img" alt="Souvenir">
+  <p id="story-date" class="story-date"></p>
+  <p class="story-hint muted small">Touchez l'écran pour arrêter</p>
+  <button id="story-stop" class="btn small ghost">Terminer</button>
 </div>
 
 <button id="fab-help" class="fab" aria-label="Aide">?</button>
@@ -177,7 +240,7 @@
       <li>👆 <strong>Appui long</strong> sur une photo = la sélectionner, puis touchez les autres</li>
       <li>👯 Dossier <strong>Doublons</strong> → <strong>Tout ✓</strong> → <strong>🗑 Poubelle</strong> : de la place en 3 gestes</li>
       <li>⚡ Onglet <strong>Tri</strong> → <strong>Rangement intelligent</strong> : l'app classe toute seule</li>
-      <li>🔍 Écrivez comme vous pensez : « plage été 2023 », « captures bleu »</li>
+      <li>🔍 Écrivez comme vous pensez : « plage été 2023 », « captures bleu » — <strong>l'app corrige vos fautes de frappe</strong> (« plagee », « belu », « famill »…) et vous montre ses corrections</li>
       <li>✋ Dans le tri : balayez à <strong>droite</strong> = garder, à <strong>gauche</strong> = poubelle</li>
       <li>🧠 L'app <strong>apprend de vous</strong> : vos mots les plus utilisés remontent tout seuls</li>
     </ul>
